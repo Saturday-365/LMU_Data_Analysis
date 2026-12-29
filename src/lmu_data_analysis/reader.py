@@ -276,16 +276,41 @@ def _read(connection, path: Path, before: str) -> Recording:
                      position_series, pit_events=pits, clock_breaks_s=clock_breaks)
 
 
+def _readonly(path):
+    return duckdb.connect(str(path), read_only=True, config={
+        "enable_external_access": "false", "autoload_known_extensions": "false",
+        "autoinstall_known_extensions": "false",
+    })
+
+
+def archived_pits(path, sha256, catalog):
+    """仅用于已校验入库的摘要，避免首页载入整场高频遥测。"""
+    try:
+        if not any(item['kind'] == 'event' and item['source_name'] == 'In Pits'
+                   and item.get('table_present') for item in catalog):
+            return []
+        with _readonly(path) as connection:
+            fields = connection.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema='main' AND table_name='In Pits'"
+            ).fetchall()
+            if not {('ts',), ('value',)}.issubset(fields):
+                return []
+            return event_rows(connection, 'In Pits')
+    except duckdb.Error as error:
+        raise TelemetryError('无法读取驾驶段，请检查档案副本。') from error
+    finally:
+        if digest(path) != sha256:
+            raise TelemetryError('档案副本与导入记录不一致，已停止预览。')
+
+
 def read_recording(source: str | Path, *, expected_sha256: str | None = None) -> Recording:
     path = Path(source).resolve()
     if not path.is_file():
         raise TelemetryError(f"Telemetry file not found: {path}")
     before = digest(path) if expected_sha256 is None else expected_sha256
     try:
-        with duckdb.connect(str(path), read_only=True, config={
-            "enable_external_access": "false", "autoload_known_extensions": "false",
-            "autoinstall_known_extensions": "false",
-        }) as connection:
+        with _readonly(path) as connection:
             recording = _read(connection, path, before)
     except duckdb.Error as error:
         raise TelemetryError(f"Cannot read telemetry database: {error}") from error

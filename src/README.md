@@ -12,4 +12,4 @@
 - `auto_import.py`：启动时扫描配置的遥测目录，记录处理状态并调用统一导入服务。
 - `web_app.py`：FastAPI HTTP 接口及本地身份适配。
 
-网页代码位于根目录 `web/`，通过 `scripts/serve_web.py` 启动。桌面入口 `scripts/desktop_app.py` 通过 WebView2 复用本地服务。时间重建的假设与限制随读取输出提供。
+网页代码位于根目录 `web/`，通过 `scripts/serve_web.py` 启动。桌面入口 `scripts/desktop_app.py` 通过 PySide6 原生窗口直接调用 TelemetryService。时间重建的假设与限制随读取输出提供。

@@ -13,7 +13,8 @@ from uuid import uuid4
 
 from .alignment import extract_lap
 from .cli import summary
-from .reader import digest, read_recording
+from .reader import archived_pits, digest, read_recording
+from .models import Segment
 from .storage import BlobStore, SessionRepository
 from .timing import timing_summary
 from .inventory import inspect_channels
@@ -21,7 +22,7 @@ from .trajectory import lap_trajectory
 from .conditions import extract_context, context_document, validate_changes
 from .track_reference import load_reference
 from .comparison import compare_distance, layout_key, share_trajectory_frame
-from .pace import analyze_pace, distribution, setup_labels
+from .pace import analyze_pace, distribution, setup_labels, pace_from_segments
 from .vehicles import normalized, vehicle_brand
 
 
@@ -92,6 +93,23 @@ class TelemetryService:
         with self.lock:
             session, recording = self._recording(driver_id, session_id)
             return timing_summary(recording, session['laps'])
+
+    def pace_preview(self, driver_id, session_id):
+        session = self.repository.get_session(driver_id, session_id)
+        if session is None:
+            raise LookupError('练习记录不存在')
+        data = session['summary']
+        # 兼容早期未保存通道目录或分段的档案。
+        if 'segments' not in data or 'catalog' not in data or any(
+                'table_present' not in item for item in data['catalog']):
+            with self.lock:
+                session, recording = self._recording(driver_id, session_id)
+                return analyze_pace(recording, session['laps'])
+        with self.blobs.materialize(session['blob_key']) as path:
+            pits = archived_pits(path, session['sha256'], data['catalog'])
+        segments = [Segment(**item) for item in data['segments'] if item['kind'] == 'complete']
+        return pace_from_segments(data['recording_start_s'], data['recording_end_s'],
+                                  segments, pits, session['laps'])
 
     def pace(self, driver_id, session_id):
         with self.lock:

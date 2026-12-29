@@ -28,3 +28,14 @@ node --test tests/test_interval_metrics.mjs tests/test_growth.mjs
 `test_auto_import.py` 验证目录设置、启动扫描、按更新时间导入、跨重启跳过未变更文件及等待读写结束后的重试。
 
 `test_growth.mjs` 验证成长页按赛道布局聚合、按录制时间排序、保留缺少平均圈或录制时间的会话，以及图表处理位置重合的数据点。`test_overview.py` 验证最快 5 圈平均复用既有的统计圈筛选条件。
+
+## Qt 桌面测试
+
+在原有开发依赖的基础上安装 `requirements-desktop.txt` 后执行同一条 unittest 命令。未安装 PySide6 时跳过桌面窗口测试。`test_desktop.py` 覆盖隔离导入、缺失走线、断点与距离回退、区间保存、快捷键、重启、关闭和 CSV。`test_review.py` 对照网页端区间计算并检查历史排序。
+
+```powershell
+.\.venv\Scripts\python.exe tests/qt_sample.py
+.\.venv\Scripts\python.exe scripts/desktop_app.py --data-dir outputs/qt-sandbox --smoke-test outputs/qt-report.json --smoke-input outputs/qt-review/input/Azure-10.duckdb
+```
+
+仅将 `--smoke-input` 用于独立测试档案，它会导入指定文件并导出测试 CSV。可将上述第二行的 Python 与脚本路径替换为新解压的 EXE 路径。详见 [迁移记录](../docs/qt-migration.md)。

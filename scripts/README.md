@@ -2,9 +2,21 @@
 
 ## Windows 桌面
 
+以下命令可分别生成目录版、安装版和单文件免安装版。安装包以第一条命令的输出为输入，需在构建机安装 Inno Setup 6。
+
+```powershell
+.\scripts\build-desktop.ps1 -Dist dist/qt-exe -Build build/icon-installer
+.\scripts\build-setup.ps1 -Dist dist/qt-exe -Build build/icon-installer
+.\scripts\build-desktop.ps1 -OneFile -Dist dist/qt-exe -Build build/icon-portable
+```
+
+安装向导默认使用英语，构建时可用 `-ChineseMessages` 指定适用于当前 Inno Setup 的简体中文翻译文件路径，加入中文选项。用 `-Compiler` 指定自定义 ISCC.exe 路径。可选 `-TestInstall` 在构建目录生成单独的测试安装器，使用隔离的 AppId，跳过快捷方式和安装后启动。仅使用未占用的测试目录作为其 `/DIR` 参数。
+
+图标源文件位于 `src/lmu_data_analysis/desktop/assets/lmu.svg`。Qt 窗口直接加载 SVG，构建时 `desktop_icon.py` 把它编译为包含 16–256 像素共十种尺寸的 ICO，供 PyInstaller 和安装向导使用。
+
 `build-desktop.ps1` 在项目根目录执行 PyInstaller，生成可运行的目录版。默认 Python 为 `.venv/Scripts/python.exe`，也可通过 `-Python` 指定解释器。使用 `-Dist` 和 `-Build` 可设置输出目录和构建缓存目录，默认分别为 `dist/` 和 `build/`。发行目录包含用户指南、项目许可证及第三方声明。
 
-`desktop_app.py` 使用 WebView2 启动本机界面。可通过 `--data-dir` 指定档案目录。默认值、依赖安装及拉取新版后的构建步骤见 [桌面版 V0.71](../docs/desktop-v0.71.md)。
+`desktop_app.py` 使用 PySide6 启动原生 Qt 界面。可通过 `--data-dir` 指定档案目录。默认值、依赖安装及拉取新版后的构建步骤见 [Qt 桌面版](../docs/desktop-qt.md)。
 
 ## 本地网页
 

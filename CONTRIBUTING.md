@@ -1,6 +1,6 @@
 # 协作说明
 
-桌面构建依赖使用 `requirements-desktop.txt`，自动化测试依赖使用 `requirements-dev.txt`。相关入口见 [桌面运行与构建](docs/desktop-v0.71.md)、[读取说明](docs/reader-usage.md)、[网页说明](docs/web-usage.md)和 [测试说明](tests/README.md)。贡献适用项目的 [GPL-3.0-only 许可证](LICENSE)。
+桌面构建依赖使用 `requirements-desktop.txt`，自动化测试依赖使用 `requirements-dev.txt`。相关入口见 [桌面运行与构建](docs/desktop-qt.md)、[读取说明](docs/reader-usage.md)、[网页说明](docs/web-usage.md)和 [测试说明](tests/README.md)。贡献适用项目的 [GPL-3.0-only 许可证](LICENSE)。
 
 ## 工作顺序
 

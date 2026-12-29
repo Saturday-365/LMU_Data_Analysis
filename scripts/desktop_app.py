@@ -1,4 +1,4 @@
-"""Windows 桌面入口，在独立 WebView2 窗口中显示本机遥测工作台。"""
+"""Windows 桌面入口，使用 Qt 原生控件打开本机档案。"""
 
 import argparse
 from contextlib import contextmanager
@@ -8,20 +8,17 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import os
-import socket
-import sys
-from threading import Thread
-from time import monotonic, sleep
 
-import uvicorn
-import webview
+import sys
+
+from time import monotonic
+
 
 if not getattr(sys, 'frozen', False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from lmu_data_analysis.web_app import create_app
 
-TITLE = 'LMU 个人遥测工作台 V0.71'
+TITLE = 'LMU 个人遥测工作台 · Qt'
 APP_DIR = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'LMU Data Analysis'
 
 
@@ -39,102 +36,177 @@ def lock_data(directory):
         yield
 
 
-def run_window(data_dir, report):
-    if getattr(sys, 'frozen', False):
-        resources = Path(sys._MEIPASS) / 'web'
-    else:
-        resources = Path(__file__).resolve().parents[1] / 'web'
-    app = create_app(data_dir, web_dir=resources)
-    smoke_result = {}
-    with socket.socket() as listener:
-        # 由系统分配空闲端口，同一个套接字直接交给服务，避免重复绑定。
-        listener.bind(('127.0.0.1', 0))
-        url = f'http://127.0.0.1:{listener.getsockname()[1]}'
-        server = uvicorn.Server(uvicorn.Config(app, loop='asyncio', http='h11', ws='none',
-                                               log_config=None, access_log=False, timeout_graceful_shutdown=8))
-        worker = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
-        worker.start()
+def run_window(data_dir, report, sample=None, screens=None):
+    from PySide6.QtCore import QTimer, qVersion, QLibraryInfo, QTranslator
+    from PySide6.QtWidgets import QApplication
+    from lmu_data_analysis.desktop.window import Window
+    from lmu_data_analysis.local import LOCAL_DRIVER_ID
+    from lmu_data_analysis.reader import digest
+
+    if sys.platform == 'win32':
+        # 将任务栏图标和快捷方式归入同一应用，避免显示 Python 图标。
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('LMUDataAnalysis.QtDesktop')
+    app = QApplication([sys.argv[0]])
+    app.setStyle('Fusion')
+    translator = QTranslator(app)
+    translated = translator.load('qtbase_zh_CN', QLibraryInfo.path(QLibraryInfo.TranslationsPath))
+    if translated:
+        app.installTranslator(translator)
+    window = Window(data_dir)
+    app.setWindowIcon(window.windowIcon())
+    app.aboutToQuit.connect(window.shutdown)
+    window.show()
+    if report is None:
+        return app.exec()
+
+    # 在真实事件循环中等待档案、控件和绘图都就绪。只有显式指定样本才执行写入验收。
+    result = dict(
+        renderer='Qt Widgets',
+        qt=qVersion(),
+        frozen=getattr(sys, 'frozen', False),
+        passed=False,
+        platform=app.platformName(),
+        translation=translated,
+        icon_loaded=not window.windowIcon().pixmap(32, 32).isNull(),
+    )
+    report.parent.mkdir(parents=True, exist_ok=True)
+    phase = 'startup'
+    deadline = monotonic() + 90
+    timer = QTimer(app)
+    pages = iter(['home', 'hist', 'growth', 'lap', 'trace', 'pace', 'data', 'note', 'settings'])
+    if screens:
+        screens.mkdir(parents=True, exist_ok=True)
+        result['pages'] = []
+
+    def check():
+        nonlocal phase
         try:
-            deadline = monotonic() + 15
-            while worker.is_alive() and not server.started and monotonic() < deadline:
-                sleep(.05)
-            if not server.started:
-                raise RuntimeError('本地服务启动失败，请查看日志。')
-
-            window = webview.create_window(TITLE, url, width=1460, height=920, min_size=(860, 650),
-                                           background_color='#121517', hidden=report is not None)
-
-            def choose_telemetry_directory():
-                selected = window.create_file_dialog(webview.FileDialog.FOLDER)
-                return selected[0] if selected else None
-
-            window.expose(choose_telemetry_directory)
-
-            def check_window():
-                try:
-                    if webview.renderer != 'edgechromium':
-                        raise RuntimeError('需要 Microsoft Edge WebView2 Runtime。')
-                    if report is None:
+            if monotonic() > deadline:
+                raise TimeoutError('等待桌面验收超时：' + phase)
+            if (
+                window.jobs
+                or window.anim.state().value == 2
+                or window.scan.snapshot()['scan']['state'] == 'running'
+            ):
+                return
+            if window.status.text().startswith('操作未完成'):
+                raise RuntimeError(window.status.text())
+            if not window.loaded:
+                raise RuntimeError('档案未加载')
+            if not result['icon_loaded']:
+                raise RuntimeError('应用图标未加载')
+            result.update(sessions=len(window.items), title=window.windowTitle())
+            if phase == 'startup':
+                if not window.isVisible() or not window.home.isVisible() or not window.import_btn.isVisible():
+                    raise RuntimeError('首页控件未显示')
+                if sample:
+                    phase = 'import'
+                    window.import_files([sample])
+                    return
+            if phase == 'import':
+                result['import'] = window.settings.results.source.rows[0][1]
+                if result['import'] not in ('新增', '重复'):
+                    raise RuntimeError('验收样本不可用')
+                phase = 'open'
+                # 重复导入时仍按文件内容定位，避免误测旧档案中的另一场。
+                session = window.repo.find_hash(LOCAL_DRIVER_ID, digest(sample))
+                window.open_session(session['id'])
+                return
+            if phase in ('open', 'compare'):
+                drive = window.drive
+                if not drive.data or not drive.curves.isVisible() or drive.curves.grab().isNull():
+                    raise RuntimeError('曲线未加载：' + drive.notice.text())
+                if phase == 'open' and drive.current.count() > 1:
+                    drive.ref.setCurrentIndex(2 if drive.current.currentIndex() == 0 else 1)
+                    drive.reload()
+                    phase = 'compare'
+                    return
+                result['traces'] = len(drive.data['traces'])
+                if phase == 'compare' and result['traces'] != 2:
+                    raise RuntimeError('双圈加载失败')
+                phase = 'export'
+                window.export_to(report.with_suffix('.laps.csv'))
+                return
+            if phase == 'export':
+                if not report.with_suffix('.laps.csv').stat().st_size:
+                    raise RuntimeError('CSV 为空')
+                if screens:
+                    phase = 'capture'
+                    window.nav[next(pages)].click()
+                    return
+            elif phase in ('capture', 'interval'):
+                key = window.page
+                if phase == 'interval':
+                    # 等待拆分面板重新布局及缩放结束，避免只截到旧地图。
+                    if window.drive.curves.refine.isActive():
                         return
-                    if not window.events.loaded.wait(20):
-                        raise RuntimeError('桌面页面加载超时。')
-                    deadline = monotonic() + 15
-                    while monotonic() < deadline:
-                        # 等首页从本地服务读完档案，避免把空白页面视为启动成功。
-                        info = window.evaluate_js("""(() => {
-                          const loading = document.getElementById('archive-loading');
-                          const canChoose = typeof window.pywebview?.api?.choose_telemetry_directory === 'function';
-                          return loading?.hidden && canChoose ? {
-                            title: document.title,
-                            archive: document.getElementById('archive-title').textContent,
-                            sessions: Number(document.getElementById('session-count').textContent),
-                            folder_picker: canChoose
-                          } : null;
-                        })()""")
-                        if info:
-                            smoke_result.update(info, renderer=webview.renderer)
-                            return
-                        sleep(.15)
-                    raise RuntimeError('本地档案未能加载。')
-                except Exception as error:
-                    smoke_result['error'] = str(error)
-                    if report is None:
-                        window.destroy()
-                finally:
-                    if report is not None:
-                        window.destroy()
+                    metrics = window.drive.metrics
+                    if (
+                        not metrics.isVisible()
+                        or not metrics.source.rows
+                        or not metrics.visibleRegion().rectCount()
+                    ):
+                        raise RuntimeError('区间复盘表未显示')
+                    if not window.grab().save(str(screens / 'interval.png')):
+                        raise RuntimeError('区间截图失败')
+                    result['interval_rows'] = len(metrics.source.rows)
+                    phase = 'capture'
+                elif not window.pages[key].isVisible() or not window.grab().save(
+                    str(screens / (key + '.png'))
+                ):
+                    raise RuntimeError('页面未就绪或无法保存截图 ' + key)
+                else:
+                    result['pages'].append(key)
+                    if key == 'trace' and window.drive.mark.isEnabled():
+                        bounds = window.drive.data['delta']['distance_m']
+                        start, end = bounds[0], bounds[-1]
+                        window.drive.mark.click()
+                        window.drive.select_range(start, start + (end - start) * 0.25)
+                        window.drive.move_cursor(start + (end - start) * 0.12)
+                        phase = 'interval'
+                        return
+                following = next(pages, None)
+                if following:
+                    window.nav[following].click()
+                    return
+                if len(set(result['pages'])) != len(window.pages):
+                    raise RuntimeError('实际页面与导航不一致')
+            result['passed'] = not any(k in sys.modules for k in ('fastapi', 'webview', 'uvicorn'))
+        except Exception as error:
+            result['error'] = str(error)
+            logging.exception('桌面验收失败')
+        timer.stop()
+        window.close()
 
-            # 由 WebView2 通过 Windows 保存对话框导出档案。
-            webview.settings['ALLOW_DOWNLOADS'] = True
-            webview.start(check_window, gui='edgechromium', private_mode=True,
-                          storage_path=str(data_dir / 'webview'))
-        finally:
-            server.should_exit = True
-            worker.join(timeout=10)
-    if report is not None:
-        smoke_result['frozen'] = getattr(sys, 'frozen', False)
-        smoke_result['passed'] = smoke_result.get('renderer') == 'edgechromium' and not worker.is_alive()
-        report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(json.dumps(smoke_result, ensure_ascii=False, indent=2), encoding='utf-8')
-        return 0 if smoke_result['passed'] else 1
-    if 'error' in smoke_result:
-        raise RuntimeError(smoke_result['error'])
-    return 0
+    timer.timeout.connect(check)
+    timer.start(80)
+    app.exec()
+    report.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+    return 0 if result['passed'] else 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=TITLE)
     parser.add_argument('--data-dir', type=Path, default=APP_DIR, help='会话档案目录')
     parser.add_argument('--smoke-test', type=Path, metavar='报告路径', help='验证桌面窗口后退出')
+    parser.add_argument('--smoke-input', type=Path, help='仅在隔离档案中导入验收样本并验证导出')
+    parser.add_argument('--smoke-screens', type=Path, help='将各页截图保存到独立的本地验收目录')
     args = parser.parse_args()
+    if args.smoke_screens and not args.smoke_input:
+        parser.error('截图验收需要 --smoke-input 和独立档案')
+    if args.smoke_input and (not args.smoke_test or args.data_dir.resolve() == APP_DIR.resolve()):
+        parser.error('请指定独立 --data-dir 和 --smoke-test 报告路径')
     directory = args.data_dir.resolve()
     log = directory / 'desktop.log'
     try:
         with lock_data(directory):
             handler = RotatingFileHandler(log, maxBytes=500_000, backupCount=2, encoding='utf-8')
-            logging.basicConfig(handlers=[handler], level=logging.INFO,
-                                format='%(asctime)s %(levelname)s %(name)s %(message)s')
-            return run_window(directory, args.smoke_test)
+            logging.basicConfig(
+                handlers=[handler],
+                level=logging.INFO,
+                format='%(asctime)s %(levelname)s %(name)s %(message)s',
+            )
+            return run_window(directory, args.smoke_test, args.smoke_input, args.smoke_screens)
     except Exception as error:
         logging.exception('桌面启动失败')
         if args.smoke_test is None:

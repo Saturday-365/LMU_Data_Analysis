@@ -54,16 +54,20 @@ def observed_intervals(events, start, end):
 
 
 def analyze_pace(recording, stored_laps):
-    start, end = recording.clock_s[0], recording.clock_s[-1]
+    return pace_from_segments(recording.clock_s[0], recording.clock_s[-1], recording.complete_laps,
+                              recording.pit_events, stored_laps)
+
+
+def pace_from_segments(start, end, segments, pits, stored_laps):
     ids = {lap['ordinal']: lap['id'] for lap in stored_laps}
     complete = [
         {'ordinal': ordinal, 'lap_id': ids.get(ordinal), 'time_s': segment.lap_time_s,
          'start_s': segment.start_s - start, 'end_s': segment.end_s - start,
          'eligible': eligible_lap(segment), 'stint': None}
-        for ordinal, segment in enumerate(recording.complete_laps, 1)
+        for ordinal, segment in enumerate(segments, 1)
     ]
     all_eligible = [lap for lap in complete if lap['eligible']]
-    intervals, reason = observed_intervals(recording.pit_events, start, end)
+    intervals, reason = observed_intervals(pits, start, end)
     stints, pit_visits = [], []
     for state, left, right, opening, closing in intervals or []:
         relative = {'start_s': left - start, 'end_s': right - start, 'duration_s': right - left,

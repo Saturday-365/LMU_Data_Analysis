@@ -129,7 +129,7 @@ class DirectoryImport:
                     break
                 with self.lock:
                     self.status['current'] = path.name
-                self._process(path, processed, remembered)
+                self._process(path, processed, remembered, on_import=self._remember_first)
         except OSError:
             logging.exception('读取遥测目录失败')
             failure = '无法读取配置的遥测目录，请检查路径和访问权限。'
@@ -149,21 +149,35 @@ class DirectoryImport:
                         failure = '当前导入结果已写入档案，但自动导入记录保存失败。'
                 self.status.update(state='finished', current=None, error=failure)
 
-    def _process(self, path, processed, remembered):
+    def _remember_first(self, session_id):
+        # 自动扫描按最近修改时间倒序，保留第一个成功导入项用于桌面定位。
+        with self.lock:
+            self.status.setdefault('first_import', session_id)
+
+    def import_one(self, path, on_import=None):
+        """手动导入共用稳定性校验，但不污染自动扫描的进度和历史。"""
+        if path.suffix.lower() != '.duckdb' or not path.is_file():
+            return 'filtered', '请选择 LMU 原生 .duckdb 文件'
+        result = []
+        self._process(path, {}, {}, lambda _, state, note='': result.append((state, note)), on_import)
+        return result[0] if result else ('deferred', '已取消')
+
+    def _process(self, path, processed, remembered, report=None, on_import=None):
         """复制仍稳定的记录，再通过和手动导入相同的校验入库。"""
+        report = report or self._report
         staging = None
         try:
             stamp = file_stamp(path.stat())
             wal = path.with_name(path.name + '.wal')
             if wal.exists():
-                self._report(path, 'deferred', '检测到写入日志，待录制结束后重试。')
+                report(path, 'deferred', '检测到写入日志，待录制结束后重试。')
                 return
             if processed.get(path.name) == stamp:
                 remembered[path.name] = stamp
-                self._report(path, 'unchanged')
+                report(path, 'unchanged')
                 return
             if not stamp[0] or stamp[0] > self.max_bytes or len(path.name) > 240:
-                self._report(path, 'filtered', '文件为空、超过导入大小上限，或文件名过长。')
+                report(path, 'filtered', '文件为空、超过导入大小上限，或文件名过长。')
                 remembered[path.name] = stamp
                 return
             staging = self.service.blobs.new_staging()
@@ -177,20 +191,22 @@ class DirectoryImport:
             if self.stop_event.is_set():
                 return
             if size != stamp[0] or file_stamp(path.stat()) != stamp or wal.exists():
-                self._report(path, 'deferred', '文件在读取期间有变化，稍后重试。')
+                report(path, 'deferred', '文件在读取期间有变化，稍后重试。')
                 return
-            self.service.import_file(self.driver_id, staging, path.name)
+            record = self.service.import_file(self.driver_id, staging, path.name)
+            if on_import:
+                on_import(record['id'])
             remembered[path.name] = stamp
-            self._report(path, 'imported')
+            report(path, 'imported')
         except ImportRejected as error:
             remembered[path.name] = stamp
             if error.code == 'duplicate':
-                self._report(path, 'duplicate')
+                report(path, 'duplicate')
             else:
-                self._report(path, 'filtered', str(error))
+                report(path, 'filtered', str(error))
         except (OSError, TelemetryError, sqlite3.Error):
             logging.exception('读取目录中的遥测失败 %s', path.name)
-            self._report(path, 'failed', '暂时无法解析或读取，检查文件后可重试。')
+            report(path, 'failed', '暂时无法解析或读取，检查文件后可重试。')
         finally:
             if staging is not None:
                 staging.unlink(missing_ok=True)

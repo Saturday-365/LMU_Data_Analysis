@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.72" y2="1">
+      <stop stop-color="#243c59"/><stop offset="1" stop-color="#091122"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#587992"/><stop offset="1" stop-color="#192940"/>
+    </linearGradient>
+    <linearGradient id="gauge" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#13a5d6"/><stop offset="1" stop-color="#68f4e1"/>
+    </linearGradient>
+    <linearGradient id="redline" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffc476"/><stop offset="1" stop-color="#ff6435"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="58" fill="url(#body)" stroke="url(#rim)" stroke-width="4"/>
+  <path d="M43 159 A87 87 0 0 1 156 61" stroke="url(#gauge)" stroke-width="19" fill="none"/>
+  <path d="M166 65 A87 87 0 0 1 215 150" stroke="url(#redline)" stroke-width="19" fill="none"/>
+  <path d="M43 183 H82 L109 128 L133 174 L178 101" stroke="#f7fcff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M161 183 H207" stroke="#fc8545" stroke-width="17" stroke-linecap="round" fill="none"/>
+</svg>

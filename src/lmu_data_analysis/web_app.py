@@ -14,13 +14,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 
 from .models import TelemetryError
-from .auto_import import DirectoryImport
+from .local import LOCAL_DRIVER_ID, LIMIT, open_archive
 from .comparison import layout_key
-from .storage import LocalBlobStore, SQLiteSessionRepository
-from .web_service import ImportRejected, TelemetryService, archive_laps_csv, catalog_overview, public_session
+from .web_service import ImportRejected, archive_laps_csv, catalog_overview, public_session
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCAL_DRIVER_ID = "b9919ff0-6e03-4a15-91dc-68f58ee21516"
 
 
 class IdentityProvider(Protocol):
@@ -46,13 +44,11 @@ class ImportSettingsInput(BaseModel):
 
 
 def create_app(data_dir=None, *, web_dir=None, identity=None, repository=None, blobs=None,
-               max_upload_bytes=256*1024*1024):
+               max_upload_bytes=LIMIT):
     directory = Path(data_dir or ROOT / "data")
-    repository = repository or SQLiteSessionRepository(directory / "catalog.sqlite3")
-    blobs = blobs or LocalBlobStore(directory / "recordings")
+    service, directory_import = open_archive(directory, repository, blobs, max_upload_bytes)
+    repository, blobs = service.repository, service.blobs
     identity = identity or LocalIdentity()
-    service = TelemetryService(repository, blobs, directory / 'track-resources')
-    directory_import = DirectoryImport(directory, service, LOCAL_DRIVER_ID, max_upload_bytes)
 
     @asynccontextmanager
     async def lifespan(app):

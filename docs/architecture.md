@@ -1,6 +1,6 @@
 # 模块与数据流
 
-V0.6 提供命令行读取、本地网页、WebView2 桌面程序和持久化档案。运行和迁移见 [桌面说明](desktop-v0.6.md)。
+当前桌面版通过 PySide6 直接调用 Python 服务。独立网页和命令行继续使用原有入口。[桌面说明](desktop-qt.md) · [迁移说明](qt-migration.md)
 
 ```mermaid
 flowchart LR
@@ -11,6 +11,7 @@ flowchart LR
     C --> D[alignment.py 单圈提取与时间对齐]
     D --> E[cli.py 概览与 JSON 导出]
     D --> S[TelemetryService]
+    S --> Qt[Qt Widgets / QPainter 原生桌面端]
     S --> API[FastAPI /api/v1]
     API --> G[浏览器 Canvas 联动图表]
     S --> DB[SessionRepository / SQLite]
@@ -31,6 +32,7 @@ flowchart LR
 | `src/lmu_data_analysis/auto_import.py` | 本地遥测目录设置、后台扫描及文件状态记录 | 读取配置目录的直接子文件，复用手动导入校验 |
 | `src/lmu_data_analysis/storage.py` | 存储接口及 SQLite / 本地文件实现 | 元数据与原始文件分开存储 |
 | `src/lmu_data_analysis/web_app.py` | HTTP 路由、身份注入、本地访问边界 | 当前身份仅限单一本地车手 |
+| `local.py`、`review.py`、`desktop/` | 共用档案初始化、区间计算与 Qt 控件 | 独立于 HTTP，任务结果回到主线程更新 |
 | `web/` | JavaScript 模块、Canvas 曲线与响应式界面 | 仅通过相对路径 API 取数据 |
 | `tests/` | 解析正确性、数据边界与必要的交互验证 | 使用合成或授权且去标识化的样本 |
 
